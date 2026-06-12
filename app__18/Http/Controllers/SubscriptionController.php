@@ -1,0 +1,285 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\Request;
+use App\DataTables\SubscriptionDataTable;
+use App\Models\Subscription;
+use App\Models\Transaction;
+use App\Models\Package;
+use App\Helpers\AuthHelper;
+
+use App\Http\Requests\SubscriptionRequest;
+use view;
+
+class SubscriptionController extends Controller
+{
+    /**
+     * Display a listing of the resource.
+     *
+     * @return \Illuminate\Http\Response
+     */
+    public function index(SubscriptionDataTable $dataTable)
+    {
+        $pageTitle = __('message.list_form_title',['form' => __('message.subscription')] );
+        $auth_user = AuthHelper::authSession();
+        $assets = ['data-table'];
+
+       // $headerAction = $auth_user->can('subscription-add') ? '<a href="'.route('subscription.create').'" class="btn btn-sm btn-primary" role="button">'.__('message.add_form_title', [ 'form' => __('message.subscription')]).'</a>' : '';
+        $headerAction = '';
+
+        return $dataTable->render('global.datatable', compact('pageTitle', 'auth_user', 'assets', 'headerAction'));
+    }
+
+    /**
+     * Show the form for creating a new resource.
+     *
+     * @return \Illuminate\Http\Response
+     */
+    public function create()
+    {
+       
+    }
+
+    /**
+     * Store a newly created resource in storage.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return \Illuminate\Http\Response
+     */
+    public function store(SubscriptionRequest $request)
+    {
+        
+    }
+
+    /**
+     * Display the specified resource.
+     *
+     * @param  int  $id
+     * @return \Illuminate\Http\Response
+     */
+    public function show($id)
+    {
+        $data = Subscription::findOrFail($id);
+    }
+
+    /**
+     * Display the specified resource.
+     *
+     * @param  int  $id
+     * @return \Illuminate\Http\Response
+     */
+    public function remaining_amount($id,$user_id)
+    {
+        $data['pageTitle'] = 'Remaining Amount';
+        $data['user_subscriptions'] = Subscription::where('id', $id)->where('user_id', $user_id)->first();
+        $data['user_transactions'] = Transaction::where('user_id', $user_id)->where('subscription_id','=',$id)->get();
+    
+       return view('/subscription/remaining_amount',$data);
+    }
+
+    public function pay_remaining_amount(Request $request)
+    {
+        $subscription_data = Subscription::where('id', $request->id)->where('user_id', $request->user_id)->first();
+
+       
+
+        if($request->payment_method=='cash')
+        {
+            $txn_id = '';
+            $transaction_detail = '';
+            $type = 'cash';
+
+        }else if($request->payment_method=='online')
+        {
+            $txn_id             = $request->transaction_id;
+            $transaction_detail = $request->transaction_detail;
+            $type = 'online';
+
+        }else if($request->payment_method=='partial' )
+        {
+            $txn_id             = $request->transaction_id ?? '';
+            $transaction_detail = $request->transaction_detail ?? '';
+            $type = 'partial';
+        }
+
+       
+        if ($request->payment_method=='partial') 
+        {
+            $amount_detail['user_id'] = $request->id;
+            $amount_detail['amount'] = $request->partial_cash;
+            $amount_detail['transaction_id'] = '';
+            $amount_detail['subscription_id'] = $subscription_data->id;
+            $amount_detail['type'] = 'cash';
+
+            Transaction::create($amount_detail);
+
+            $amount_detail['user_id'] = $request->id;
+            $amount_detail['amount'] = $request->partial_online;
+            $amount_detail['transaction_id'] = $txn_id;
+            $amount_detail['subscription_id'] = $subscription_data->id;
+            $amount_detail['type'] = 'online';
+
+            Transaction::create($amount_detail);
+
+            $pay_amount = $request->partial_cash + $request->partial_online;
+            
+            
+        }else{
+
+            $pay_amount = $request->pay_amount;
+
+            $amount_detail['user_id'] = $request->user_id;
+            $amount_detail['amount'] = $pay_amount;
+            $amount_detail['transaction_id'] = $txn_id;
+            $amount_detail['type'] = $type;
+            $amount_detail['subscription_id'] = $request->id;
+            
+            Transaction::create($amount_detail);
+        }
+
+
+        $latest_remaining_amount = $subscription_data->remaining_amount - $pay_amount;
+        Subscription::where('id', $subscription_data->id)->update(['remaining_amount'=>$latest_remaining_amount]);
+
+       return redirect('/subscription')->with('success','Amount Pay successfully.');
+    }
+
+    /**
+     * Show the form for editing the specified resource.
+     *
+     * @param  int  $id
+     * @return \Illuminate\Http\Response
+     */
+    public function edit($id)
+    {
+       
+    }
+
+    /**
+     * Update the specified resource in storage.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @param  int  $id
+     * @return \Illuminate\Http\Response
+     */
+    public function update(SubscriptionRequest $request, $id)
+    {
+        
+
+    }
+
+    /**
+     * Remove the specified resource from storage.
+     *
+     * @param  int  $id
+     * @return \Illuminate\Http\Response
+     */
+    public function destroy($id)
+    {
+
+    }
+
+
+    public function transaction_history($id,$user_id)
+    {
+        $data['pageTitle'] = 'Transaction History';
+        $data['user_transactions'] = Transaction::where('user_id', $user_id)->where('subscription_id','=',$id)->get();
+        $data['id'] = $id;
+        $data['user_id'] = $user_id;
+       
+       return view('/subscription/transaction_history',$data);
+    }
+
+    public function renew_now($id,$user_id)
+    {
+        $data['pageTitle'] = 'Renew Now';
+        $data['subscription_detail'] = Subscription::with('package')->where('id', $id)->first();
+        $data['package_list'] = Package::all();
+        $data['user_id'] = $user_id;
+    
+       return view('/subscription/renew_now',$data);
+    }
+
+    public function renew_now_api(Request $request)
+    {
+        // echo "<pre>";print_r($request->all());die();
+         $txn_id = '';
+        $transaction_detail = '';
+
+        if($request->payment_method=='online')
+        {
+            $txn_id             = $request->transaction_id;
+            $transaction_detail = $request->transaction_detail;
+        }
+       
+        $package_amount = Package::where('id','=',$request->new_package_id)->pluck('price')->first();
+      
+        $subscriptionData['user_id'] = $request->user_id;
+        $subscriptionData['package_id'] = $request->new_package_id;
+        $subscriptionData['package_amount'] = $package_amount;
+        $subscriptionData['final_amount'] = $request->final_amount;
+
+        $cgst = 0;
+        if(isset($request->cgst) && !empty($request->cgst))
+        {
+            $cgst = $request->cgst;
+        }
+
+        $sgst = 0;
+        if(isset($request->sgst) && !empty($request->sgst))
+        {
+            $sgst = $request->sgst;
+        }
+
+        $total_gst = $cgst + $sgst;
+
+        $grand_total = $request->final_amount + ($request->final_amount*$total_gst/100); 
+
+        $subscriptionData['grand_total'] = $grand_total;
+
+        $remaining_amount = $grand_total - $request->deposit_amount;
+        
+        $subscriptionData['remaining_amount'] = $remaining_amount;
+
+
+        if(isset($request->transaction_id) && !empty($request->transaction_id))
+        {
+            $subscriptionData['payment_status'] = 'paid';
+        }else{
+            $subscriptionData['payment_status'] = 'pending';
+        }
+        $subscriptionData['subscription_start_date'] = $request->subscription_start_date;
+        $subscriptionData['subscription_end_date'] = $request->subscription_end_date;
+        $subscriptionData['payment_method'] = $request->payment_method;
+        $subscriptionData['txn_id'] = $txn_id;
+        $subscriptionData['status'] = 'active';
+
+        $subscriptionData['cgst'] = $cgst;
+        $subscriptionData['sgst'] = $sgst;
+        $subscriptionData['company_name'] = $request->company_name;
+        $subscriptionData['gst_number'] = $request->gst_number;
+        $subscriptionData['details'] = $request->details;
+        $subscriptionData['address'] = $request->address;
+        
+        $subscription_data = Subscription::create($subscriptionData);
+
+        Subscription::where('user_id','=',$request->user_id)
+                        ->where('package_id','=',$request->current_package_id)
+                        ->update(['status'=>'inactive','is_delete'=>1]);
+
+
+        $amount_detail['user_id'] = $request->user_id;
+        // $amount_detail['amount'] = $total_amount;
+        $amount_detail['amount'] = $request->deposit_amount;
+        $amount_detail['transaction_id'] = $txn_id;
+        $amount_detail['subscription_id'] = $subscription_data->id;
+
+        
+        Transaction::create($amount_detail);
+
+        return redirect()->route('subscription.index')->withSuccess(__('message.save_form',['form' => __('message.user')]));
+    }
+
+    
+}
